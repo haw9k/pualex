@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Air Tickets UI (MVP)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; max-width: 920px; margin: 24px auto; padding: 0 14px; }
+    h1 { margin: 0 0 14px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 14px; margin: 12px 0; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+    input, button { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid #ccc; }
+    input { min-width: 160px; }
+    button { cursor: pointer; border: 1px solid #333; background: #111; color: #fff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { border-bottom: 1px solid #eee; padding: 10px 8px; text-align: left; font-size: 14px; }
+    tr:hover { background: #fafafa; }
+    .muted { color: #666; font-size: 13px; }
+    .ok { color: #0a7a2a; font-weight: 600; }
+    .err { color: #b00020; font-weight: 600; }
+    pre { background: #0b0b0b; color: #d7d7d7; padding: 12px; border-radius: 12px; overflow: auto; }
+    .link { word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h1>Air Tickets UI (MVP)</h1>
+
+
+  <div class="card">
+    <button id="btnHealth">Health</button>
+    <span id="healthOut" class="muted"></span>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px">1) Поиск рейсов</h2>
+    <div class="row">
+      <label>FROM (IATA)<input id="from" value="AMS" maxlength="3"/></label>
+      <label>TO (IATA)<input id="to" value="IST" maxlength="3"/></label>
+      <label>Date<input id="date" type="date" value="2026-01-10"/></label>
+      <button id="btnSearch">Искать</button>
+    </div>
+    <div id="searchMsg" class="muted" style="margin-top:10px"></div>
+    <table id="flightsTable" style="display:none">
+      <thead>
+        <tr>
+          <th>ID</th><th>Flight</th><th>Route</th><th>Date</th><th>Depart</th><th>Arrive</th><th>Price</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="flightsTbody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px">2) Бронирование</h2>
+    <div class="row">
+      <label>Flight ID<input id="flightId" placeholder="например 1"/></label>
+      <label>Email<input id="email" value="test@example.com"/></label>
+      <label>Passenger name<input id="pname" value="Arsen"/></label>
+      <label>Doc<input id="pdoc" value="AA123456"/></label>
+      <button id="btnBook">Забронировать</button>
+    </div>
+    <div id="bookingOut" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px">3) Оплата</h2>
+    <div class="row">
+      <label>booking_id<input id="bookingId" placeholder="вставь booking_id"/></label>
+      <label>method<input id="payMethod" value="card"/></label>
+      <button id="btnPay">Оплатить</button>
+    </div>
+    <div id="paymentOut" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px">4) Проверка билета</h2>
+    <div class="row">
+      <label>booking_id<input id="ticketBookingId" placeholder="вставь booking_id"/></label>
+      <button id="btnTicket">Проверить</button>
+    </div>
+    <div id="ticketOut" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 10px">Debug</h2>
+    <pre id="debug">{}</pre>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  function setDebug(obj){ $("debug").textContent = JSON.stringify(obj, null, 2); }
+
+  async function api(path, opts = {}) {
+    const res = await fetch("/api" + path, {
+      ...opts,
+      headers: {
+        ...(opts.headers || {}),
+        ...(opts.body ? { "Content-Type": "application/json" } : {}),
+      }
+    });
+    const ct = res.headers.get("content-type") || "";
+    const data = ct.includes("application/json") ? await res.json().catch(()=>({})) : { text: await res.text().catch(()=> "") };
+    setDebug({ path, status: res.status, ok: res.ok, data });
+    if (!res.ok) throw new Error(data.error || data.message || data.text || ("HTTP " + res.status));
+    return data;
+  }
+
+  function fmtPrice(c){ return (Number(c)/100).toFixed(2) + " ₽"; }
+
+  $("btnHealth").addEventListener("click", async () => {
+    $("healthOut").textContent = "проверяю...";
+    try {
+      const d = await api("/health");
+      $("healthOut").textContent = "OK " + (d.ts || "");
+      $("healthOut").className = "ok";
+    } catch(e) {
+      $("healthOut").textContent = "FAIL: " + e.message;
+      $("healthOut").className = "err";
+    }
+  });
+
+  $("btnSearch").addEventListener("click", async () => {
+    const from = ($("from").value||"").trim().toUpperCase();
+    const to = ($("to").value||"").trim().toUpperCase();
+    const date = ($("date").value||"").trim();
+
+    $("searchMsg").className = "muted";
+    $("searchMsg").textContent = "Ищу...";
+    $("flightsTbody").innerHTML = "";
+    $("flightsTable").style.display = "none";
+
+    try {
+      const d = await api(`/flights/search?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&date=${encodeURIComponent(date)}`);
+      const items = d.items || [];
+      if (!items.length) { $("searchMsg").textContent = "Пусто."; return; }
+
+      for (const f of items) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${f.id}</td>
+          <td>${f.flight_no||""}</td>
+          <td>${f.from_iata} → ${f.to_iata}</td>
+          <td>${f.depart_date}</td>
+          <td>${f.depart_time}</td>
+          <td>${f.arrive_time}</td>
+          <td>${fmtPrice(f.base_price_cents)}</td>
+          <td><button data-id="${f.id}">Выбрать</button></td>
+        `;
+        tr.querySelector("button").addEventListener("click", () => {
+          $("flightId").value = f.id;
+          $("bookingOut").innerHTML = `<div class="ok">Выбран flight_id=${f.id}</div>`;
+        });
+        $("flightsTbody").appendChild(tr);
+      }
+      $("flightsTable").style.display = "";
+      $("searchMsg").className = "ok";
+      $("searchMsg").textContent = "Найдено: " + items.length;
+    } catch(e) {
+      $("searchMsg").className = "err";
+      $("searchMsg").textContent = "Ошибка: " + e.message;
+    }
+  });
+
+  $("btnBook").addEventListener("click", async () => {
+    const flightId = Number(($("flightId").value||"").trim());
+    const email = ($("email").value||"").trim();
+    const name = ($("pname").value||"").trim();
+    const doc = ($("pdoc").value||"").trim();
+
+    if (!flightId || !email || !name || !doc) {
+      $("bookingOut").innerHTML = `<div class="err">Заполни flight_id/email/name/doc</div>`;
+      return;
+    }
+
+    $("bookingOut").innerHTML = `<div class="muted">Создаю бронь...</div>`;
+    try {
+      const d = await api("/bookings", { method:"POST", body: JSON.stringify({
+        flight_id: flightId,
+        user_email: email,
+        passenger: { name, doc }
+      })});
+      $("bookingId").value = d.booking_id;
+      $("ticketBookingId").value = d.booking_id;
+
+      $("bookingOut").innerHTML = `
+        <div class="ok">Бронь создана</div>
+        <div class="muted">booking_id: <b>${d.booking_id}</b></div>
+        <div class="muted">status: ${d.status}, price: ${fmtPrice(d.total_price_cents)}</div>
+      `;
+    } catch(e) {
+      $("bookingOut").innerHTML = `<div class="err">Ошибка: ${e.message}</div>`;
+    }
+  });
+
+  $("btnPay").addEventListener("click", async () => {
+    const bookingId = ($("bookingId").value||"").trim();
+    const method = ($("payMethod").value||"card").trim();
+    if (!bookingId) { $("paymentOut").innerHTML = `<div class="err">Нужен booking_id</div>`; return; }
+
+    $("paymentOut").innerHTML = `<div class="muted">Оплачиваю...</div>`;
+    try {
+      const d = await api("/payments", { method:"POST", body: JSON.stringify({ booking_id: bookingId, method })});
+      $("paymentOut").innerHTML = `<div class="ok">Оплата: ${d.status}</div><div class="muted">payment_id: <b>${d.payment_id}</b></div>`;
+    } catch(e) {
+      $("paymentOut").innerHTML = `<div class="err">Ошибка: ${e.message}</div>`;
+    }
+  });
+
+  $("btnTicket").addEventListener("click", async () => {
+    const bookingId = ($("ticketBookingId").value||"").trim();
+    if (!bookingId) { $("ticketOut").innerHTML = `<div class="err">Нужен booking_id</div>`; return; }
+
+    $("ticketOut").innerHTML = `<div class="muted">Проверяю...</div>`;
+    try {
+      const d = await api(`/tickets/${encodeURIComponent(bookingId)}`);
+      if (d.status === "READY") {
+        $("ticketOut").innerHTML = `
+          <div class="ok">READY ✅</div>
+          <div class="muted">Ссылка (живёт ${d.expires_in_sec} сек):</div>
+          <div class="link"><a href="${d.url}" target="_blank" rel="noopener noreferrer">${d.url}</a></div>
+        `;
+      } else {
+        $("ticketOut").innerHTML = `<div class="muted">status: <b>${d.status}</b>, booking_status: ${d.booking_status||"-"}</div>`;
+      }
+    } catch(e) {
+      $("ticketOut").innerHTML = `<div class="err">Ошибка: ${e.message}</div>`;
+    }
+  });
+</script>
+</body>
+</html>
